@@ -1,0 +1,158 @@
+﻿@using aptekaDiplom.Models
+@using aptekaDiplom.Services
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@inject CartService CartService
+@inject OrderService OrderService
+@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<div class="container mt-4">
+    <h2>Корзина</h2>
+
+    @if (cart == null || cart.CartItems == null || !cart.CartItems.Any())
+    {
+        <div class="alert alert-info text-center mt-4">
+            Ваша корзина пуста. Перейдите в <a href="/catalog">каталог</a> для добавления товаров.
+        </div>
+    }
+    else
+    {
+        <div class="row">
+            <div class="col-md-8">
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Препарат</th>
+                                <th>Цена</th>
+                                <th>Количество</th>
+                                <th>Сумма</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in cart.CartItems)
+                            {
+                                <tr>
+                                    <td>@item.Medicine?.Name</td>
+                                    <td>@(item.Medicine?.Price.ToString("C") ?? "0")</td>
+                                    <td>
+                                        <div class="input-group" style="width: 130px;">
+                                            <button class="btn btn-outline-secondary" @onclick="() => UpdateQuantity(item, -1)">-</button>
+                                            <input type="number" class="form-control text-center" @bind="item.Quantity" @bind:event="oninput" />
+                                            <button class="btn btn-outline-secondary" @onclick="() => UpdateQuantity(item, 1)">+</button>
+                                        </div>
+                                    </td>
+                                    <td>@((item.Quantity * (item.Medicine?.Price ?? 0)).ToString("C"))</td>
+                                    <td>
+                                        <button class="btn btn-sm btn-danger" @onclick="() => RemoveItem(item)">
+                                            🗑️
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-active">
+                                <th colspan="3" class="text-end">Итого:</th>
+                                <th colspan="2">@TotalPrice.ToString("C")</th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card">
+                    <div class="card-header bg-primary text-white">
+                        <h5 class="mb-0">Оформление заказа</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="form-group mb-3">
+                            <label>Время получения:</label>
+                            <input type="datetime-local" class="form-control" @bind="pickupTime" />
+                        </div>
+                        <div class="form-group mb-3">
+                            <label>Комментарий:</label>
+                            <textarea class="form-control" @bind="comment" rows="3" placeholder="Дополнительные пожелания..."></textarea>
+                        </div>
+                        <button class="btn btn-success w-100" @onclick="CreateOrder">
+                            ✅ Оформить заказ
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private aptekaDiplom.Models.Cart cart;
+    private DateTime? pickupTime;
+    private string comment = "";
+    private string userId;
+
+    private decimal TotalPrice => cart?.CartItems?.Sum(i => i.Quantity * (i.Medicine?.Price ?? 0)) ?? 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUserId();
+        await LoadCart();
+    }
+
+    private async Task LoadUserId()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            userId = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        }
+    }
+
+    private async Task LoadCart()
+    {
+        if (string.IsNullOrEmpty(userId)) return;
+
+        using var context = await DbContextFactory.CreateDbContextAsync();
+        cart = await context.Carts
+            .Include(c => c.CartItems)
+            .ThenInclude(ci => ci.Medicine)
+            .FirstOrDefaultAsync(c => c.UserId == userId);
+    }
+
+    private async Task UpdateQuantity(CartItem item, int change)
+    {
+        var newQuantity = item.Quantity + change;
+        if (newQuantity <= 0)
+        {
+            await RemoveItem(item);
+            return;
+        }
+
+        item.Quantity = newQuantity;
+        await CartService.UpdateQuantityAsync(userId, item.Id, newQuantity);
+        await LoadCart();
+        StateHasChanged();
+    }
+
+    private async Task RemoveItem(CartItem item)
+    {
+        await CartService.RemoveFromCartAsync(userId, item.Id);
+        await LoadCart();
+        StateHasChanged();
+    }
+
+    private async Task CreateOrder()
+    {
+        try
+        {
+            var order = await OrderService.CreateOrderAsync(userId, pickupTime, null, comment);
+            NavigationManager.NavigateTo($"/order-confirmation/{order.Id}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка: {ex.Message}");
+        }
+    }
+}

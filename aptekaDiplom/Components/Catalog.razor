@@ -1,0 +1,193 @@
+﻿@using aptekaDiplom.Models
+@using aptekaDiplom.Services
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@inject CartService CartService
+@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<div class="container mt-4">
+    <h2>Каталог лекарственных препаратов</h2>
+
+    <div class="row mt-3">
+        <div class="col-md-4">
+            <div class="form-group">
+                <label>Поиск:</label>
+                <input type="text" class="form-control" @bind="searchTerm" @bind:event="oninput" placeholder="Название или действующее вещество" />
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="form-group">
+                <label>Категория:</label>
+                <select class="form-control" @bind="selectedCategoryId">
+                    <option value="">Все категории</option>
+                    @foreach (var category in categories)
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="form-group">
+                <label>Сортировка:</label>
+                <select class="form-control" @bind="currentSort">
+                    <option value="nameAsc">По названию (А-Я)</option>
+                    <option value="nameDesc">По названию (Я-А)</option>
+                    <option value="priceAsc">По цене (возрастание)</option>
+                    <option value="priceDesc">По цене (убывание)</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-4">
+        @foreach (var medicine in FilteredMedicines)
+        {
+            <div class="col-md-4 mb-4">
+                <div class="card h-100">
+                    @if (!string.IsNullOrEmpty(medicine.ImageUrl))
+                    {
+                        <img src="@medicine.ImageUrl" class="card-img-top" alt="@medicine.Name" style="height: 200px; object-fit: cover;">
+                    }
+                    else
+                    {
+                        <div class="card-img-top bg-secondary d-flex align-items-center justify-content-center" style="height: 200px;">
+                            <span class="text-white">Нет фото</span>
+                        </div>
+                    }
+                    <div class="card-body">
+                        <h5 class="card-title">@medicine.Name</h5>
+                        <p class="card-text text-muted">@medicine.ActiveSubstance</p>
+                        <p class="card-text">@(medicine.Description?.Length > 100 ? medicine.Description.Substring(0, 100) + "..." : medicine.Description)</p>
+                        <p class="card-text"><strong>Цена: @medicine.Price.ToString("C")</strong></p>
+                        @if (medicine.IsPrescriptionRequired)
+                        {
+                            <span class="badge bg-warning text-dark">По рецепту</span>
+                        }
+                        <p class="card-text">
+                            Наличие:
+                            @if (medicine.StockQuantity > 0)
+                            {
+                                <span class="text-success">В наличии (@medicine.StockQuantity шт.)</span>
+                            }
+                            else
+                            {
+                                <span class="text-danger">Нет в наличии</span>
+                            }
+                        </p>
+                    </div>
+                    <div class="card-footer">
+                        @if (medicine.StockQuantity > 0)
+                        {
+                            <button class="btn btn-primary w-100" @onclick="() => AddToCart(medicine)">
+                                🛒 В корзину
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-secondary w-100" disabled>
+                                Нет в наличии
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (!FilteredMedicines.Any())
+    {
+        <div class="alert alert-info text-center mt-4">
+            Препараты не найдены. Попробуйте изменить параметры поиска.
+        </div>
+    }
+</div>
+
+@code {
+    private List<Category> categories = new();
+    private List<Medicine> medicines = new();
+    private string searchTerm = "";
+    private int? selectedCategoryId = null;
+    private string currentSort = "nameAsc";
+
+    protected override async Task OnInitializedAsync()
+    {
+        using var context = await DbContextFactory.CreateDbContextAsync();
+        categories = await context.Categories.ToListAsync();
+        medicines = await context.Medicines
+            .Include(m => m.Category)
+            .ToListAsync();
+    }
+
+    private async Task LoadData()
+    {
+        using var context = await DbContextFactory.CreateDbContextAsync();
+        categories = await context.Categories.ToListAsync();
+        medicines = await context.Medicines
+            .Include(m => m.Category)
+            .ToListAsync();
+    }
+    private List<Medicine> FilteredMedicines
+    {
+        get
+        {
+            var query = medicines.AsEnumerable();
+
+            // Фильтрация по поиску
+            if (!string.IsNullOrEmpty(searchTerm))
+            {
+                query = query.Where(m => m.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) ||
+                                         (m.ActiveSubstance != null && m.ActiveSubstance.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            // Фильтрация по категории
+            if (selectedCategoryId.HasValue)
+            {
+                query = query.Where(m => m.CategoryId == selectedCategoryId);
+            }
+
+            // Сортировка (упрощённая версия без ошибок)
+            switch (currentSort)
+            {
+                case "nameAsc":
+                    query = query.OrderBy(m => m.Name);
+                    break;
+                case "nameDesc":
+                    query = query.OrderByDescending(m => m.Name);
+                    break;
+                case "priceAsc":
+                    query = query.OrderBy(m => m.Price);
+                    break;
+                case "priceDesc":
+                    query = query.OrderByDescending(m => m.Price);
+                    break;
+                default:
+                    query = query.OrderBy(m => m.Name);
+                    break;
+            }
+
+            return query.ToList();
+        }
+    }
+
+    private async Task AddToCart(Medicine medicine)
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            var userId = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            if (!string.IsNullOrEmpty(userId))
+            {
+                await CartService.AddToCartAsync(userId, medicine.Id, 1);
+                NavigationManager.NavigateTo("/cart", forceLoad: true);
+            }
+        }
+        else
+        {
+            NavigationManager.NavigateTo("/Account/Login", forceLoad: true);
+        }
+    }
+}

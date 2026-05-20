@@ -1,0 +1,71 @@
+﻿@page "/order-confirmation/{id:int}"
+@using aptekaDiplom.Services
+@using aptekaDiplom.Models
+@inject OrderService OrderService
+
+<div class="container mt-4">
+    @if (order == null)
+    {
+        <div class="alert alert-warning">Заказ не найден</div>
+    }
+    else
+    {
+        <div class="card">
+            <div class="card-header bg-success text-white">
+                <h3>Заказ успешно оформлен!</h3>
+            </div>
+            <div class="card-body">
+                <h4>Номер вашего заказа: @order.Id</h4>
+                <p>Статус: <strong>@order.Status</strong></p>
+                <p>Дата оформления: @order.OrderDate.ToString("dd.MM.yyyy HH:mm")</p>
+                @if (order.PickupTime.HasValue)
+                {
+                    <p>Время получения: @order.PickupTime.Value.ToString("dd.MM.yyyy HH:mm")</p>
+                }
+                <p>Итоговая сумма: <strong>@order.TotalPrice.ToString("C")</strong></p>
+
+                <h5 class="mt-4">Состав заказа:</h5>
+                <table class="table table-sm">
+                    <thead>
+                        <tr>
+                            <th>Препарат</th>
+                            <th>Количество</th>
+                            <th>Цена</th>
+                            <th>Сумма</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in order.OrderItems)
+                        {
+                            <tr>
+                                <td>@item.MedicineName</td>
+                                <td>@item.Quantity</td>
+                                <td>@item.PriceAtTime.ToString("C")</td>
+                                <td>@item.TotalPrice.ToString("C")</td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr class="fw-bold">
+                            <td colspan="3" class="text-end">Итого:</td>
+                            <td>@order.TotalPrice.ToString("C")</td>
+                        </tr>
+                    </tfoot>
+                </table>
+
+                <a href="/catalog" class="btn btn-primary">Продолжить покупки</a>
+                <a href="/" class="btn btn-secondary">На главную</a>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private Order order;
+
+    protected override async Task OnInitializedAsync()
+    {
+        order = await OrderService.GetOrderByIdAsync(Id);
+    }
+}
